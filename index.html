@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Scatta Cartellini</title>
+  <title>EntoLabels - Acquisizione</title>
   <style>
     body {
       font-family: system-ui, sans-serif;
@@ -22,51 +22,161 @@
     .btn-scatta {
       background: #2e7d32;
       color: white;
-      padding: 18px 32px;
-      font-size: 1.2rem;
+      padding: 20px 36px;
+      font-size: 1.25rem;
       font-weight: bold;
-      border-radius: 12px;
+      border-radius: 14px;
       cursor: pointer;
       display: inline-block;
-      margin-bottom: 20px;
+      margin: 15px 0;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
     }
     input[type="file"] { display: none; }
     #preview {
       max-width: 100%;
-      max-height: 55vh;
+      max-height: 45vh;
       border-radius: 8px;
       display: none;
       margin-top: 10px;
       border: 2px solid #444;
     }
-    #stato { color: #aaa; font-size: 0.95rem; margin-top: 12px; }
+    #stato { color: #ccc; font-size: 1rem; margin-top: 12px; min-height: 24px; }
+    .ok { color: #66bb6a !important; font-weight: bold; }
+    .err { color: #ef5350 !important; }
+    details {
+      margin-top: 30px;
+      background: #2a2a2a;
+      padding: 12px;
+      border-radius: 8px;
+      width: 100%;
+      max-width: 360px;
+      text-align: left;
+      font-size: 0.9rem;
+    }
+    input[type="text"] {
+      width: 100%;
+      padding: 8px;
+      margin: 6px 0 12px 0;
+      box-sizing: border-box;
+      border-radius: 4px;
+      border: 1px solid #555;
+      background: #111;
+      color: #fff;
+    }
+    button.salva {
+      background: #1976d2;
+      color: white;
+      border: none;
+      padding: 8px 16px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
-  <h2>Cartellini Entomologici</h2>
+  <h2>EntoLabels</h2>
 
-  <label for="camera" class="btn-scatta">Scatta Cartellino</label>
+  <label for="camera" class="btn-scatta">📸 Scatta Cartellino</label>
   <input type="file" id="camera" accept="image/*" capture="environment">
 
   <img id="preview" alt="Anteprima cartellino">
   <p id="stato">Pronto per acquisire una foto</p>
 
-  <script>
-    const input = document.getElementById('camera');
-    const preview = document.getElementById('preview');
-    const stato = document.getElementById('stato');
+  <details id="impostazioni">
+    <summary>⚙️ Impostazioni Cloud (Supabase)</summary>
+    <label>Project URL:</label>
+    <input type="text" id="sb-url" placeholder="https://xxxx.supabase.co">
+    <label>Anon Public Key:</label>
+    <input type="text" id="sb-key" placeholder="eyJhbGciOi...">
+    <button class="salva" id="btn-salva">Salva sul telefono</button>
+  </details>
 
-    input.addEventListener('change', (e) => {
+  <script>
+    const sbUrlInput = document.getElementById('sb-url');
+    const sbKeyInput = document.getElementById('sb-key');
+    const stato = document.getElementById('stato');
+    const preview = document.getElementById('preview');
+
+    // Carica credenziali salvate nel telefono
+    sbUrlInput.value = localStorage.getItem('sb_url') || '';
+    sbKeyInput.value = localStorage.getItem('sb_key') || '';
+    if (!sbUrlInput.value || !sbKeyInput.value) {
+      document.getElementById('impostazioni').open = true;
+    }
+
+    document.getElementById('btn-salva').addEventListener('click', () => {
+      localStorage.setItem('sb_url', sbUrlInput.value.trim().replace(/\/$/, ''));
+      localStorage.setItem('sb_key', sbKeyInput.value.trim());
+      document.getElementById('impostazioni').open = false;
+      stato.textContent = 'Impostazioni salvate! Pronto per scattare.';
+      stato.className = 'ok';
+    });
+
+    // Comprime l'immagine prima di inviarla (max 1600px, qualità JPEG 0.8)
+    function comprimiImmagine(file) {
+      return new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const img = new Image();
+          img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const maxDim = 1600;
+            let w = img.width, h = img.height;
+            if (w > maxDim || h > maxDim) {
+              if (w > h) { h = Math.round(h * maxDim / w); w = maxDim; }
+              else { w = Math.round(w * maxDim / h); h = maxDim; }
+            }
+            canvas.width = w;
+            canvas.height = h;
+            canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+            canvas.toBlob((blob) => resolve(blob), 'image/jpeg', 0.8);
+          };
+          img.src = e.target.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    // Gestione scatto e invio a Supabase
+    document.getElementById('camera').addEventListener('change', async (e) => {
       const file = e.target.files[0];
       if (!file) return;
 
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        preview.src = event.target.result;
+      const url = localStorage.getItem('sb_url');
+      const key = localStorage.getItem('sb_key');
+      if (!url || !key) {
+        stato.textContent = 'Inserisci prima URL e Key nelle Impostazioni qui sotto.';
+        stato.className = 'err';
+        return;
+      }
+
+      stato.className = '';
+      stato.textContent = 'Compressione e invio in corso...';
+
+      try {
+        const blob = await comprimiImmagine(file);
+        preview.src = URL.createObjectURL(blob);
         preview.style.display = 'block';
-        stato.textContent = `Foto pronta (${Math.round(file.size / 1024)} KB) — qui aggiungeremo l'invio al cloud.`;
-      };
-      reader.readAsDataURL(file);
+
+        const nomeFile = `cartellino_${Date.now()}.jpg`;
+        const res = await fetch(`${url}/storage/v1/object/coda/${nomeFile}`, {
+          method: 'POST',
+          headers: {
+            'apikey': key,
+            'Authorization': `Bearer ${key}`,
+            'Content-Type': 'image/jpeg'
+          },
+          body: blob
+        });
+
+        if (!res.ok) throw new Error(`Errore ${res.status}: controlla le policy del bucket 'coda'`);
+
+        stato.textContent = `✅ Inviato (${Math.round(blob.size / 1024)} KB) — in attesa sul PC!`;
+        stato.className = 'ok';
+      } catch (err) {
+        stato.textContent = '❌ ' + err.message;
+        stato.className = 'err';
+      }
     });
   </script>
 </body>
